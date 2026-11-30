@@ -10,7 +10,11 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-contract Gisava is ReentrancyGuard, Ownable {
+// Allows the contract owner to temporarily stop deposits if a security issue or problem with
+// a supported token is discovered
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+
+contract Gisava is ReentrancyGuard, Ownable, Pausable {
     constructor() Ownable(msg.sender) {}
 
     using SafeERC20 for IERC20;
@@ -35,9 +39,25 @@ contract Gisava is ReentrancyGuard, Ownable {
     error TokenNotSupported();
 
     /**
+     * @notice Pause deposits in an emergency
+     * @dev Only the contract owner can pause the contract
+     */
+    function pause() external onlyOwner {
+        _pause();
+    }
+
+    /**
+     * @notice Resume normal contract operations
+     * @dev Only the contract owner can unpause the contract
+     */
+    function unpause() external onlyOwner {
+        _unpause();
+    }
+
+    /**
      * @notice Deposit native cryptocurrency into GISAVA.
      */
-    function depositNative() external payable {
+    function depositNative() external payable whenNotPaused {
         if (msg.value == 0) revert ZeroAmount();
 
         nativeBalances[msg.sender] += msg.value;
@@ -73,7 +93,7 @@ contract Gisava is ReentrancyGuard, Ownable {
      * @param token The ERC-20 token contract
      * @param amount The amount of said tokens to deposit
      */
-    function depositToken(IERC20 token, uint256 amount) external nonReentrant {
+    function depositToken(IERC20 token, uint256 amount) external nonReentrant whenNotPaused {
         if (address(token) == address(0)) revert ZeroAddress();
         if (!supportedTokens[address(token)]) {
             revert TokenNotSupported();
