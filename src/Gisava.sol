@@ -21,17 +21,9 @@ contract Gisava is ReentrancyGuard, Ownable {
 
     mapping(address => bool) public supportedTokens;
 
-    event Deposited(
-        address indexed user,
-        address indexed token,
-        uint256 amount
-    );
+    event Deposited(address indexed user, address indexed token, uint256 amount);
 
-    event Withdrawn(
-        address indexed user,
-        address indexed token,
-        uint256 amount
-    );
+    event Withdrawn(address indexed user, address indexed token, uint256 amount);
 
     error ZeroAmount();
     error ZeroAddress();
@@ -70,7 +62,7 @@ contract Gisava is ReentrancyGuard, Ownable {
         emit Withdrawn(msg.sender, address(0), amount);
 
         // Interactions: transfer native cryptocurrency.
-        (bool success, ) = payable(msg.sender).call{value: amount}("");
+        (bool success,) = payable(msg.sender).call{value: amount}("");
 
         if (!success) revert NativeTransferFailed();
     }
