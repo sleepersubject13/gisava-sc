@@ -254,12 +254,7 @@ contract GisavaTest is Test {
         // 1. The error selector
         // 2. The alice address passed as the error argument
         // Solidity custom errors can carry arguments, just like functions
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Ownable.OwnableUnauthorizedAccount.selector,
-                alice
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
 
         vm.prank(alice);
 
@@ -267,12 +262,7 @@ contract GisavaTest is Test {
     }
 
     function testNonOwnerCannotRemoveSupportedToken() public {
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Ownable.OwnableUnauthorizedAccount.selector,
-                alice
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
 
         vm.prank(alice);
 
