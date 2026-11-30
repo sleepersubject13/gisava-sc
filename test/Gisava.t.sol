@@ -6,6 +6,7 @@ import {Gisava} from "../src/Gisava.sol";
 
 import {MockUSDC} from "../src/mocks/MockUSDC.sol";
 import {MockDAI} from "../src/mocks/MockDAI.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 contract GisavaTest is Test {
     Gisava public gisava;
@@ -20,6 +21,9 @@ contract GisavaTest is Test {
         gisava = new Gisava();
         mockUSDC = new MockUSDC();
         mockDAI = new MockDAI();
+
+        gisava.addSupportedToken(address(mockUSDC));
+        gisava.addSupportedToken(address(mockDAI));
 
         alice = makeAddr("alice");
         bob = makeAddr("bob");
@@ -223,5 +227,97 @@ contract GisavaTest is Test {
         // Verify GISAVA holds the correct amount of each token.
         assertEq(mockUSDC.balanceOf(address(gisava)), usdcAmount);
         assertEq(mockDAI.balanceOf(address(gisava)), daiAmount);
+    }
+
+    function testOwnerCanAddSupportedToken() public {
+        address newToken = address(0x1234);
+
+        gisava.addSupportedToken(newToken);
+
+        assertTrue(gisava.supportedTokens(newToken));
+    }
+
+    function testOwnerCanRemoveSupportedToken() public {
+        gisava.removeSupportedToken(address(mockUSDC));
+
+        assertFalse(gisava.supportedTokens(address(mockUSDC)));
+    }
+
+    // [NOTE -- IMPORTANT]
+    // OwnableUnauthorizedAccount takes an argument: the address of the account that
+    // attempted the unauthorised operation
+
+    function testNonOwnerCannotAddSupportedToken() public {
+        address newToken = address(0x1234);
+
+        // [abi.encodeWithSelector] encodes the complete custom error data:
+        // 1. The error selector
+        // 2. The alice address passed as the error argument
+        // Solidity custom errors can carry arguments, just like functions
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Ownable.OwnableUnauthorizedAccount.selector,
+                alice
+            )
+        );
+
+        vm.prank(alice);
+
+        gisava.addSupportedToken(newToken);
+    }
+
+    function testNonOwnerCannotRemoveSupportedToken() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Ownable.OwnableUnauthorizedAccount.selector,
+                alice
+            )
+        );
+
+        vm.prank(alice);
+
+        gisava.removeSupportedToken(address(mockUSDC));
+    }
+
+    function testCannotDepositUnsupportedToken() public {
+        // Deploy a token that GISAVA has not approved
+        MockDAI unsupportedToken = new MockDAI();
+
+        uint256 amount = 10 * 10 ** uint256(unsupportedToken.decimals());
+
+        // Give Alice some tokens
+        unsupportedToken.transfer(alice, amount);
+
+        // Alice attempts to deposit them
+        vm.startPrank(alice);
+        unsupportedToken.approve(address(gisava), amount);
+
+        vm.expectRevert(Gisava.TokenNotSupported.selector);
+        gisava.depositToken(unsupportedToken, amount);
+        vm.stopPrank();
+    }
+
+    function testCanWithdrawAfterTokenIsDelisted() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        // Give Alice tokens
+        mockUSDC.transfer(alice, amount);
+
+        // Alice deposits USDC
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+        gisava.depositToken(mockUSDC, amount);
+        vm.stopPrank();
+
+        // Owner removes USDC from the allowlist
+        gisava.removeSupportedToken(address(mockUSDC));
+
+        // Alice can still withdraw her existing deposit
+        vm.prank(alice);
+        gisava.withdrawToken(mockUSDC, amount);
+
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), 0);
+
+        assertEq(mockUSDC.balanceOf(alice), amount);
     }
 }
