@@ -8,12 +8,18 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-contract Gisava is ReentrancyGuard {
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+
+contract Gisava is ReentrancyGuard, Ownable {
+    constructor() Ownable(msg.sender) {}
+
     using SafeERC20 for IERC20;
 
     mapping(address => uint256) public nativeBalances;
 
     mapping(address => mapping(address => uint256)) public tokenBalances;
+
+    mapping(address => bool) public supportedTokens;
 
     event Deposited(
         address indexed user,
@@ -33,6 +39,8 @@ contract Gisava is ReentrancyGuard {
     error InsufficientBalance();
     error UnsupportedToken();
     error NativeTransferFailed();
+
+    error TokenNotSupported();
 
     /**
      * @notice Deposit native cryptocurrency into GISAVA.
@@ -75,6 +83,9 @@ contract Gisava is ReentrancyGuard {
      */
     function depositToken(IERC20 token, uint256 amount) external nonReentrant {
         if (address(token) == address(0)) revert ZeroAddress();
+        if (!supportedTokens[address(token)]) {
+            revert TokenNotSupported();
+        }
         if (amount == 0) revert ZeroAmount();
 
         // Record GISAVA's token balance before the transfer
@@ -118,5 +129,23 @@ contract Gisava is ReentrancyGuard {
         token.safeTransfer(msg.sender, amount);
     }
 
-    
+    /**
+     * @notice Add an ERC-20 token to the supported token list.
+     * @param token The address of the token contract.
+     */
+    function addSupportedToken(address token) external onlyOwner {
+        if (token == address(0)) revert ZeroAddress();
+
+        supportedTokens[token] = true;
+    }
+
+    /**
+     * @notice Remove an ERC-20 token from the supported token list.
+     * @param token The address of the token contract.
+     */
+    function removeSupportedToken(address token) external onlyOwner {
+        if (token == address(0)) revert ZeroAddress();
+
+        supportedTokens[token] = false;
+    }
 }
