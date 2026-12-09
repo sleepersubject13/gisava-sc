@@ -4,14 +4,26 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {Gisava} from "../src/Gisava.sol";
 
+import {MockUSDC} from "../src/mocks/MockUSDC.sol";
+import {MockDAI} from "../src/mocks/MockDAI.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+
 contract GisavaTest is Test {
     Gisava public gisava;
+
+    MockUSDC public mockUSDC;
+    MockDAI public mockDAI;
 
     address public alice;
     address public bob;
 
     function setUp() public {
         gisava = new Gisava();
+        mockUSDC = new MockUSDC();
+        mockDAI = new MockDAI();
+
+        gisava.addSupportedToken(address(mockUSDC));
+        gisava.addSupportedToken(address(mockDAI));
 
         alice = makeAddr("alice");
         bob = makeAddr("bob");
@@ -94,5 +106,333 @@ contract GisavaTest is Test {
 
         // The contract holds the combined deposits. Invariant should hold...
         assertEq(address(gisava).balance, 5 ether);
+    }
+
+    function testDepositToken() public {
+        // Give Alice 100 mUSDC
+        uint256 amount = 100 * 10 ** mockUSDC.decimals();
+
+        mockUSDC.transfer(alice, amount);
+
+        // Alice approves GISAVA to spend her tokens
+        vm.prank(alice);
+        mockUSDC.approve(address(gisava), amount);
+
+        // Alice deposits her tokens
+        vm.prank(alice);
+        gisava.depositToken(mockUSDC, amount);
+
+        // Verify Alice's internal balance
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), amount);
+
+        // Verify GISAVA actually received the tokens
+        assertEq(mockUSDC.balanceOf(address(gisava)), amount);
+
+        // Verify Alice's wallet balance
+        assertEq(mockUSDC.balanceOf(alice), 0);
+    }
+
+    // The tx will revert because Alice will not have approved the
+    // piggy bank to send on her behalf
+    function testDepositWithoutApprovalReverts() public {
+        uint256 amount = 100 * 10 ** mockUSDC.decimals();
+
+        mockUSDC.transfer(alice, amount);
+
+        vm.prank(alice);
+
+        vm.expectRevert();
+
+        gisava.depositToken(mockUSDC, amount);
+    }
+
+    // Attempting to deposit 0 units of token should also revert as well
+    function testDepositZeroTokensReverts() public {
+        vm.prank(alice);
+
+        vm.expectRevert(Gisava.ZeroAmount.selector);
+
+        gisava.depositToken(mockUSDC, 0);
+    }
+
+    // Alice should be able to withdraw tokens she previously deposited
+    function testWithdrawToken() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        // Fund Alice
+        mockUSDC.transfer(alice, amount);
+
+        // ... She approves and deposits tokens
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+        gisava.depositToken(mockUSDC, amount);
+
+        // ... And withdraws her tokens
+        gisava.withdrawToken(mockUSDC, amount);
+        vm.stopPrank();
+
+        // Her internal balance should be zero
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), 0);
+
+        // Her wallet should have received the tokens back
+        assertEq(mockUSDC.balanceOf(alice), amount);
+
+        // GISAVA should no longer hold those tokens
+        assertEq(mockUSDC.balanceOf(address(gisava)), 0);
+    }
+
+    // A user should not be able to withdraw more than what they have in
+    // their balcnce
+    function testWithdrawTokenExceedingBalanceReverts() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        vm.prank(alice);
+        vm.expectRevert(Gisava.InsufficientBalance.selector);
+
+        gisava.withdrawToken(mockUSDC, amount);
+    }
+
+    function testWithdrawZeroTokensReverts() public {
+        vm.prank(alice);
+        vm.expectRevert(Gisava.ZeroAmount.selector);
+
+        gisava.withdrawToken(mockUSDC, 0);
+    }
+
+    // Users funds must stay SEPRATE from each other...
+    function testUsersHaveIndependentTokenBalances() public {
+        uint256 usdcAmount = 100 * 10 ** uint256(mockUSDC.decimals());
+        uint256 daiAmount = 2 * 10 ** uint256(mockDAI.decimals());
+
+        // Fund Alice with both tokens.
+        mockUSDC.transfer(alice, usdcAmount);
+        mockDAI.transfer(alice, daiAmount);
+
+        // Alice deposits USDC.
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), usdcAmount);
+        gisava.depositToken(mockUSDC, usdcAmount);
+
+        // Alice deposits DAI.
+        mockDAI.approve(address(gisava), daiAmount);
+        gisava.depositToken(mockDAI, daiAmount);
+        vm.stopPrank();
+
+        // Verify her USDC balance.
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), usdcAmount);
+
+        // Verify her DAI balance.
+        assertEq(gisava.tokenBalances(alice, address(mockDAI)), daiAmount);
+
+        // Verify GISAVA holds the correct amount of each token.
+        assertEq(mockUSDC.balanceOf(address(gisava)), usdcAmount);
+        assertEq(mockDAI.balanceOf(address(gisava)), daiAmount);
+    }
+
+    function testOwnerCanAddSupportedToken() public {
+        address newToken = address(0x1234);
+
+        gisava.addSupportedToken(newToken);
+
+        assertTrue(gisava.supportedTokens(newToken));
+    }
+
+    function testOwnerCanRemoveSupportedToken() public {
+        gisava.removeSupportedToken(address(mockUSDC));
+
+        assertFalse(gisava.supportedTokens(address(mockUSDC)));
+    }
+
+    // [NOTE -- IMPORTANT]
+    // OwnableUnauthorizedAccount takes an argument: the address of the account that
+    // attempted the unauthorised operation
+
+    function testNonOwnerCannotAddSupportedToken() public {
+        address newToken = address(0x1234);
+
+        // [abi.encodeWithSelector] encodes the complete custom error data:
+        // 1. The error selector
+        // 2. The alice address passed as the error argument
+        // Solidity custom errors can carry arguments, just like functions
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+
+        vm.prank(alice);
+
+        gisava.addSupportedToken(newToken);
+    }
+
+    function testNonOwnerCannotRemoveSupportedToken() public {
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+
+        vm.prank(alice);
+
+        gisava.removeSupportedToken(address(mockUSDC));
+    }
+
+    function testCannotDepositUnsupportedToken() public {
+        // Deploy a token that GISAVA has not approved
+        MockDAI unsupportedToken = new MockDAI();
+
+        uint256 amount = 10 * 10 ** uint256(unsupportedToken.decimals());
+
+        // Give Alice some tokens
+        unsupportedToken.transfer(alice, amount);
+
+        // Alice attempts to deposit them
+        vm.startPrank(alice);
+        unsupportedToken.approve(address(gisava), amount);
+
+        vm.expectRevert(Gisava.TokenNotSupported.selector);
+        gisava.depositToken(unsupportedToken, amount);
+        vm.stopPrank();
+    }
+
+    function testCanWithdrawAfterTokenIsDelisted() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        // Give Alice tokens
+        mockUSDC.transfer(alice, amount);
+
+        // Alice deposits USDC
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+        gisava.depositToken(mockUSDC, amount);
+        vm.stopPrank();
+
+        // Owner removes USDC from the allowlist
+        gisava.removeSupportedToken(address(mockUSDC));
+
+        // Alice can still withdraw her existing deposit
+        vm.prank(alice);
+        gisava.withdrawToken(mockUSDC, amount);
+
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), 0);
+
+        assertEq(mockUSDC.balanceOf(alice), amount);
+    }
+
+    function testOwnerCanPauseContract() public {
+        gisava.pause();
+
+        assertTrue(gisava.paused());
+    }
+
+    function testOwnerCanUnpauseContract() public {
+        gisava.pause();
+
+        gisava.unpause();
+
+        assertFalse(gisava.paused());
+    }
+
+    function testNonOwnerCannotPauseContract() public {
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+
+        vm.prank(alice);
+        gisava.pause();
+    }
+
+    function testNonOwnerCannotUnpauseContract() public {
+        gisava.pause();
+
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+
+        vm.prank(alice);
+        gisava.unpause();
+    }
+
+    function testCannotDepositNativeWhenPaused() public {
+        uint256 amount = 1 ether;
+
+        gisava.pause();
+
+        vm.deal(alice, amount);
+
+        vm.expectRevert(bytes4(keccak256("EnforcedPause()")));
+
+        vm.prank(alice);
+        gisava.depositNative{value: amount}();
+    }
+
+    function testCannotDepositTokenWhenPaused() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        gisava.pause();
+
+        mockUSDC.transfer(alice, amount);
+
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+
+        vm.expectRevert(bytes4(keccak256("EnforcedPause()")));
+        gisava.depositToken(mockUSDC, amount);
+
+        vm.stopPrank();
+    }
+
+    function testCanWithdrawNativeWhenPaused() public {
+        uint256 amount = 1 ether;
+
+        vm.deal(alice, amount);
+
+        vm.prank(alice);
+        gisava.depositNative{value: amount}();
+
+        gisava.pause();
+
+        vm.prank(alice);
+        gisava.withdrawNative(amount);
+
+        assertEq(gisava.nativeBalances(alice), 0);
+    }
+
+    function testCanWithdrawTokenWhenPaused() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        mockUSDC.transfer(alice, amount);
+
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+        gisava.depositToken(mockUSDC, amount);
+        vm.stopPrank();
+
+        gisava.pause();
+
+        vm.prank(alice);
+        gisava.withdrawToken(mockUSDC, amount);
+
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), 0);
+
+        assertEq(mockUSDC.balanceOf(alice), amount);
+    }
+
+    function testCanDepositNativeAfterUnpause() public {
+        uint256 amount = 1 ether;
+
+        gisava.pause();
+        gisava.unpause();
+
+        vm.deal(alice, amount);
+
+        vm.prank(alice);
+        gisava.depositNative{value: amount}();
+
+        assertEq(gisava.nativeBalances(alice), amount);
+    }
+
+    function testCanDepositTokenAfterUnpause() public {
+        uint256 amount = 100 * 10 ** uint256(mockUSDC.decimals());
+
+        mockUSDC.transfer(alice, amount);
+
+        gisava.pause();
+        gisava.unpause();
+
+        vm.startPrank(alice);
+        mockUSDC.approve(address(gisava), amount);
+        gisava.depositToken(mockUSDC, amount);
+        vm.stopPrank();
+
+        assertEq(gisava.tokenBalances(alice, address(mockUSDC)), amount);
     }
 }
