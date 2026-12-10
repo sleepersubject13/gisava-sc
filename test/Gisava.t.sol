@@ -230,11 +230,13 @@ contract GisavaTest is Test {
     }
 
     function testOwnerCanAddSupportedToken() public {
-        address newToken = address(0x1234);
+        MockUSDC newToken = new MockUSDC();
 
-        gisava.addSupportedToken(newToken);
+        assertFalse(gisava.supportedTokens(address(newToken)));
 
-        assertTrue(gisava.supportedTokens(newToken));
+        gisava.addSupportedToken(address(newToken));
+
+        assertTrue(gisava.supportedTokens(address(newToken)));
     }
 
     function testOwnerCanRemoveSupportedToken() public {
@@ -248,17 +250,13 @@ contract GisavaTest is Test {
     // attempted the unauthorised operation
 
     function testNonOwnerCannotAddSupportedToken() public {
-        address newToken = address(0x1234);
+        MockUSDC newToken = new MockUSDC();
 
-        // [abi.encodeWithSelector] encodes the complete custom error data:
-        // 1. The error selector
-        // 2. The alice address passed as the error argument
-        // Solidity custom errors can carry arguments, just like functions
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
 
         vm.prank(alice);
 
-        gisava.addSupportedToken(newToken);
+        gisava.addSupportedToken(address(newToken));
     }
 
     function testNonOwnerCannotRemoveSupportedToken() public {
@@ -434,5 +432,67 @@ contract GisavaTest is Test {
         vm.stopPrank();
 
         assertEq(gisava.tokenBalances(alice, address(mockUSDC)), amount);
+    }
+
+    function testCannotAddAddressWithoutContractCode() public {
+        address invalidToken = address(0x1234);
+
+        vm.expectRevert(Gisava.InvalidTokenContract.selector);
+
+        gisava.addSupportedToken(invalidToken);
+    }
+
+    function testCannotAddZeroAddressAsSupportedToken() public {
+        vm.expectRevert(Gisava.ZeroAddress.selector);
+
+        gisava.addSupportedToken(address(0));
+    }
+
+    function testCannotAddAlreadySupportedToken() public {
+        vm.expectRevert(Gisava.TokenAlreadySupported.selector);
+
+        gisava.addSupportedToken(address(mockUSDC));
+    }
+
+    function testCannotRemoveUnsupportedToken() public {
+        MockDAI unsupportedToken = new MockDAI();
+
+        vm.expectRevert(Gisava.TokenNotSupported.selector);
+
+        gisava.removeSupportedToken(address(unsupportedToken));
+    }
+
+    function testCannotRemoveZeroAddress() public {
+        vm.expectRevert(Gisava.ZeroAddress.selector);
+
+        gisava.removeSupportedToken(address(0));
+    }
+
+    function testCanAddPreviouslyDelistedToken() public {
+        gisava.removeSupportedToken(address(mockUSDC));
+
+        assertFalse(gisava.supportedTokens(address(mockUSDC)));
+
+        gisava.addSupportedToken(address(mockUSDC));
+
+        assertTrue(gisava.supportedTokens(address(mockUSDC)));
+    }
+
+    function testEmitsSupportedTokenAdded() public {
+        MockUSDC newToken = new MockUSDC();
+
+        vm.expectEmit(true, false, false, false, address(gisava));
+
+        emit Gisava.SupportedTokenAdded(address(newToken));
+
+        gisava.addSupportedToken(address(newToken));
+    }
+
+    function testEmitsSupportedTokenRemoved() public {
+        vm.expectEmit(true, false, false, false, address(gisava));
+
+        emit Gisava.SupportedTokenRemoved(address(mockUSDC));
+
+        gisava.removeSupportedToken(address(mockUSDC));
     }
 }
