@@ -29,12 +29,18 @@ contract Gisava is ReentrancyGuard, Ownable, Pausable {
 
     event Withdrawn(address indexed user, address indexed token, uint256 amount);
 
+    event SupportedTokenAdded(address indexed token);
+
+    event SupportedTokenRemoved(address indexed token);
+
     error ZeroAmount();
     error ZeroAddress();
     error ZeroReceived();
     error InsufficientBalance();
-    error UnsupportedToken();
     error NativeTransferFailed();
+
+    error InvalidTokenContract();
+    error TokenAlreadySupported();
 
     error TokenNotSupported();
 
@@ -143,21 +149,33 @@ contract Gisava is ReentrancyGuard, Ownable, Pausable {
 
     /**
      * @notice Add an ERC-20 token to the supported token list.
-     * @param token The address of the token contract.
+     * @dev Only the contract owner can add supported tokens.
+     * @param token The address of the deployed ERC-20 token contract.
      */
     function addSupportedToken(address token) external onlyOwner {
         if (token == address(0)) revert ZeroAddress();
 
+        if (token.code.length == 0) revert InvalidTokenContract();
+
+        if (supportedTokens[token]) revert TokenAlreadySupported();
+
         supportedTokens[token] = true;
+
+        emit SupportedTokenAdded(token);
     }
 
     /**
      * @notice Remove an ERC-20 token from the supported token list.
+     * @dev Existing depositors can still withdraw delisted tokens.
      * @param token The address of the token contract.
      */
     function removeSupportedToken(address token) external onlyOwner {
         if (token == address(0)) revert ZeroAddress();
 
+        if (!supportedTokens[token]) revert TokenNotSupported();
+
         supportedTokens[token] = false;
+
+        emit SupportedTokenRemoved(token);
     }
 }
